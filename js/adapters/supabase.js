@@ -39,6 +39,12 @@ export function createSupabaseAdapter({ url, anonKey, storage = window.localStor
     same_password: '지금 비밀번호와 다른 비밀번호로 정해 주세요.',
     over_email_send_rate_limit: '메일을 너무 자주 요청했어요. 잠시 뒤 다시 해 주세요.',
     over_request_rate_limit: '요청이 너무 잦아요. 잠시 뒤 다시 해 주세요.',
+    // 가입(2026-12-09) — 실서버 응답 코드: 가입이 꺼져 있으면 422 signup_disabled(_work/supabase_noacct.log)
+    signup_disabled: '지금은 새 가입을 받지 않고 있어요. 관리자에게 문의해 주세요.',
+    user_already_exists: '이미 가입한 이메일이에요. 로그인하거나 "비밀번호를 잊었어요"를 눌러 주세요.',
+    email_exists: '이미 가입한 이메일이에요. 로그인하거나 "비밀번호를 잊었어요"를 눌러 주세요.',
+    email_address_invalid: '이메일 주소를 다시 확인해 주세요.',
+    email_not_confirmed: '아직 메일 확인이 끝나지 않았어요. 받은 메일의 링크를 먼저 눌러 주세요.',
   };
   async function auth(path, body, { method = 'POST', token } = {}) {
     const headers = { apikey: anonKey, 'content-type': 'application/json' };
@@ -225,6 +231,33 @@ export function createSupabaseAdapter({ url, anonKey, storage = window.localStor
     // 비밀번호 재설정 메일 요청. 가입되지 않은 주소여도 서버는 같은 답을 준다(누가 가입했는지 알 수 없게)
     async recover(email, redirectTo) {
       await auth('recover?redirect_to=' + encodeURIComponent(redirectTo), { email });
+    },
+    // ── 회원가입·승인 (2026-12-09, docs/sql/2026-12-09-signup-approval.sql) ──
+    // 가입 신청. 메일 확인이 켜져 있으면(서원 기본) 세션 없이 끝나고 { session: false }, 꺼져 있으면 바로 로그인 상태가 된다.
+    async signUp(email, password, name, redirectTo) {
+      const j = await auth('signup?redirect_to=' + encodeURIComponent(redirectTo), { email, password, data: { name } });
+      if (!j.access_token) return { session: false };
+      persist = true;
+      setSession(j);
+      lastUserId = j.user.id;
+      needLogin = false;
+      return { session: true, user: session.user };
+    },
+    // 내 회원 상태. 명단 표가 아직 없으면(SQL 실행 전) { legacy: true } — 그때는 예전처럼 들어간다(가입도 아직 꺼져 있음)
+    async profile() {
+      try {
+        const rows = await rest(`profiles?select=id,email,name,role,status&id=eq.${encodeURIComponent(session.user.id)}`);
+        return rows && rows[0] ? rows[0] : null;
+      } catch (e) {
+        if (e.status === 404 && /PGRST205|42P01/.test(e.message)) return { legacy: true };
+        throw e;
+      }
+    },
+    // 관리자: 회원 명단 (RLS 가 관리자에게만 전체를 준다)
+    listProfiles: () => rest('profiles?select=id,email,name,role,status,created_at,decided_at&order=created_at.desc&limit=1000'),
+    // 관리자: 승인·정지 (서버 함수가 관리자인지·자기 자신인지 다시 확인한다)
+    async setMemberStatus(id, status) {
+      await rest('rpc/seowon_admin_set_status', { method: 'POST', body: JSON.stringify({ p_id: id, p_status: status }) });
     },
     // 처음 한 번: 내 기록 전체 (RLS 가 내 것만 준다)
     async load() {
