@@ -133,3 +133,20 @@ body.signed-out .nav, body.signed-out .tools, body.signed-out .bottom-nav { disp
 .sync-banner .btn { padding: .3rem .8rem; }
 .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 60; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .modal-back .card { max-width: 26rem; width: 100%; }
+
+/* 2026-12-09: 로그인/회원가입 버튼 · 회원 관리 · 배경음악 버튼 */
+.auth-tabs { display: flex; gap: .4rem; margin: 0 0 .4rem; }
+.auth-tabs .tab { font-size: 1rem; padding: .35rem 1.1rem; }
+.member { display: grid; gap: .2rem; }
+.member .actions { margin-top: .2rem; }
+.badge.st-pending { border-color: var(--wood); color: var(--wood); background: #f5ece1; }
+.badge.st-approved { border-color: var(--sage); color: var(--green); background: var(--sage-soft); }
+.badge.st-suspended { border-color: var(--danger); color: var(--danger); background: #f7e9e5; }
+.music-btn { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 45; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,253,248,.94); color: var(--ink-2); font: 600 13px/1 var(--sans); cursor: pointer; box-shadow: 0 10px 24px -16px rgba(43,42,38,.5); }
+.music-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.music-btn .mb-off { display: none; }
+.music-btn[aria-pressed="true"] { color: var(--green); border-color: var(--sage); background: var(--sage-soft); }
+.music-btn[aria-pressed="false"] .mb-off { display: inline; }
+/* 휴대폰: 아래 메뉴(6칸) 바로 위에 띄워 메뉴를 가리지 않게 */
+@media (max-width: 720px) { body:not(.signed-out):not(.focus) .music-btn { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); right: 8px; } }
+@media print { .music-btn { display: none !important; } }
