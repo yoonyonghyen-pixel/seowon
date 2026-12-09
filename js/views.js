@@ -3,6 +3,7 @@ import * as S from './store.js';
 import { SEED } from './seed.js';
 import { esc, fmtDate, snippet, nowIso, download } from './util.js';
 import { go, rerender, toast, backendName, currentUser, signOut, syncStatus } from './app.js';
+import { members } from './views/members.js';
 import { createLocalAdapter } from './adapters/local.js';
 import { AI_MODELS, AI_PROVIDER } from './ai.js';
 import { toMarkdown, excerptsCsv } from './export.js';
@@ -396,5 +397,6 @@ export const routes = {
   share,
   search,
   settings,
+  members,
   404: notFound,
 };

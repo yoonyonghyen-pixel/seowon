@@ -5,7 +5,8 @@ import { createLocalAdapter } from './adapters/local.js';
 import { createSupabaseAdapter } from './adapters/supabase.js';
 import { SUPABASE } from './config.js';
 import { routes } from './views.js';
-import { loginHtml, mountLogin, mountRecover, passwordHtml, mountPassword } from './views/login.js';
+import { loginHtml, mountLogin, mountRecover, passwordHtml, mountPassword, mountSignup, waitingHtml } from './views/login.js';
+import { mountMusic } from './music.js';
 import { esc } from './util.js';
 
 const MENU = [
@@ -78,6 +79,10 @@ export function rerender() {
 }
 
 export const backendName = () => A?.name || '';
+// 회원 상태 (2026-12-09): 서버 명단(profiles)의 내 줄. 로컬 모드·SQL 실행 전(legacy)이면 관리자 기능 없음
+let me = null;
+export const isAdmin = () => !!(me && !me.legacy && me.role === 'admin' && me.status === 'approved');
+export const adminApi = () => (isAdmin() ? { list: () => A.listProfiles(), setStatus: (id, st) => A.setMemberStatus(id, st), myId: () => A.user()?.id } : null);
 export const currentUser = () => (A?.user ? A.user() : null);
 export const syncStatus = () => (A?.syncStatus ? A.syncStatus() : { unsaved: 0 });
 
@@ -90,11 +95,35 @@ function start() {
   started = true;
   window.addEventListener('hashchange', render);
   render();
+  if (isAdmin()) refreshMembersLink();
+}
+
+// 관리자에게만: 위 도구 칸의 '회원' 링크 + 승인 기다리는 사람 수
+export async function refreshMembersLink() {
+  let a = document.getElementById('members-link');
+  if (!a) {
+    a = document.createElement('a');
+    a.id = 'members-link';
+    a.className = 'icon-btn';
+    a.href = '#/members';
+    document.querySelector('.tools').prepend(a);
+  }
+  a.textContent = '회원';
+  try {
+    const n = (await A.listProfiles()).filter((p) => p.status === 'pending').length;
+    a.textContent = n ? `회원 ${n}` : '회원';
+    a.setAttribute('aria-label', n ? `회원 관리 — 승인 기다리는 신청 ${n}개` : '회원 관리');
+  } catch (e) {
+    console.warn(e);
+  }
 }
 
 async function enter() {
   app().innerHTML = '<p class="muted">내 기록을 불러오는 중…</p>';
   try {
+    // 승인 전·정지된 계정은 기록을 하나도 불러오지 않고 안내만 (서버 RLS 도 같은 규칙으로 막는다)
+    me = await A.profile();
+    if (!me || (!me.legacy && me.status !== 'approved')) return showWaiting();
     await A.load();
     S.init(A); // 처음 들어온 빈 계정이면 여기서 '예시' 기록이 만들어져 서버로 올라간다
   } catch (e) {
@@ -109,9 +138,47 @@ async function enter() {
 // 메일 링크가 돌아올 주소: 개발 컴퓨터에서는 지금 연 주소, 그 밖에서는 배포 주소(config.js siteUrl)
 const redirectTo = () => (isDevHost ? location.origin + location.pathname : SUPABASE.siteUrl);
 
+function showWaiting(note = '') {
+  document.body.classList.add('signed-out');
+  app().innerHTML = waitingHtml({ status: me?.status, email: A.user()?.email });
+  if (note) app().querySelector('#w-msg').textContent = note;
+  app().querySelector('#w-again').onclick = async () => {
+    const msg = app().querySelector('#w-msg');
+    msg.textContent = '확인하는 중…';
+    try {
+      const p = await A.profile();
+      if (p && (p.legacy || p.status === 'approved')) return enter();
+      const text = p?.status === 'suspended' ? '지금은 이 계정을 쓸 수 없어요.' : p?.status === 'pending' ? '아직 승인 전이에요. 조금 뒤 다시 확인해 주세요.' : '가입 신청 기록을 찾지 못했어요.';
+      // 그사이 상태가 바뀌었으면(예: 대기 → 정지) 제목·안내까지 새 상태로 다시 그린다 (R1 m6)
+      if ((p?.status || null) !== (me?.status || null)) {
+        me = p;
+        return showWaiting(text);
+      }
+      msg.textContent = text;
+    } catch (e) {
+      msg.textContent = friendly(e);
+    }
+  };
+  app().querySelector('#w-out').onclick = () => signOut();
+}
+
+const SIGNUP_SENT = '가입 신청을 받았어요. 메일함에 온 확인 메일의 링크를 눌러 주세요. 그다음 관리자가 승인하면 들어올 수 있어요. (이미 가입한 이메일이라면 새 메일이 가지 않아요 — 그때는 로그인해 주세요.)';
 function showLogin(note = '') {
   document.body.classList.add('signed-out');
-  app().innerHTML = loginHtml({ forgot: true, note });
+  app().innerHTML = loginHtml({ forgot: true, note, signup: true });
+  mountSignup(app(), async ({ email, password, name }) => {
+    let r;
+    try {
+      r = await A.signUp(email, password, name, redirectTo());
+    } catch (e) {
+      throw new Error(friendly(e));
+    }
+    if (r.session) {
+      await enter(); // 메일 확인이 꺼진 서버: 바로 '승인 대기' 화면
+      return null;
+    }
+    return SIGNUP_SENT;
+  });
   mountLogin(app(), async (email, pw) => {
     try {
       await A.signIn(email, pw);
@@ -146,8 +213,8 @@ async function handleAuthLink(link) {
     return;
   }
   if (link.type !== 'invite' && link.type !== 'recovery') {
-    // 그 밖의 링크(가입 확인 등 — 서원은 가입을 막아 두었다)는 세션을 열지 않고 로그인 화면으로
-    showLogin('링크를 확인했어요. 이메일과 비밀번호로 로그인해 주세요.');
+    // 가입 확인 메일 링크(type=signup)와 그 밖의 링크는 세션을 열지 않고 로그인 화면으로
+    showLogin(link.type === 'signup' ? '메일 확인이 끝났어요. 이메일과 비밀번호로 로그인하면 승인 상태를 볼 수 있어요. 관리자가 승인하면 바로 쓸 수 있어요.' : '링크를 확인했어요. 이메일과 비밀번호로 로그인해 주세요.');
     return;
   }
   let user;
@@ -228,6 +295,7 @@ window.addEventListener('beforeunload', (e) => {
 window.addEventListener('online', () => A?.flush?.());
 
 async function boot() {
+  mountMusic(); // 배경음악 버튼: 모든 화면 오른쪽 아래 · 처음엔 꺼짐 · 누를 때만 시작
   if (isDevHost && new URLSearchParams(location.search).get('backend') === 'local') {
     try {
       A = createLocalAdapter();
