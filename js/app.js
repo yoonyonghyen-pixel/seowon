@@ -37,10 +37,18 @@ function parseHash() {
   return { parts, query: new URLSearchParams(qs || '') };
 }
 
+// S-ADMIN (2026-12-10): 승인된 관리자에게만 '관리자' 메뉴를 따로 둔다(은혜의 홈스쿨처럼) — 회원 관리(승인) 화면으로 · 승인 기다리는 신청 수 배지
+let adminPending = 0;
+const adminBadge = () => (adminPending ? `<span class="nbadge" aria-hidden="true">${adminPending}</span>` : '');
+const adminLabel = () => (adminPending ? `관리자 — 승인 기다리는 신청 ${adminPending}개` : '관리자');
 function renderMenu(section) {
-  const html = MENU.map((m) => `<a href="${m.href}" class="${m.key === section ? 'on' : ''}">${m.label}${m.hz ? `<span class="hz">${m.hz}</span>` : ''}</a>`).join('');
+  const menu = isAdmin() ? [...MENU, { href: '#/members', key: 'members', label: '관리자', admin: true }] : MENU;
+  const attrs = (m) => `href="${m.href}" class="${m.key === section ? 'on' : ''}${m.admin ? ' nav-admin' : ''}"${m.admin ? ` id="nav-admin" aria-label="${adminLabel()}"` : ''}`;
+  const html = menu.map((m) => `<a ${attrs(m)}>${m.label}${m.hz ? `<span class="hz">${m.hz}</span>` : ''}${m.admin ? adminBadge() : ''}</a>`).join('');
   document.getElementById('nav').innerHTML = html;
-  document.getElementById('bottom-nav').innerHTML = MENU.map((m) => `<a href="${m.href}" class="${m.key === section ? 'on' : ''}">${m.label}</a>`).join('');
+  const bn = document.getElementById('bottom-nav');
+  bn.innerHTML = menu.map((m) => `<a ${attrs(m).replace(' id="nav-admin"', ' id="bnav-admin"')}>${m.label}${m.admin ? adminBadge() : ''}</a>`).join('');
+  bn.style.gridTemplateColumns = `repeat(${menu.length}, 1fr)`;
 }
 
 let cleanup = null;
@@ -113,6 +121,14 @@ export async function refreshMembersLink() {
     const n = (await A.listProfiles()).filter((p) => p.status === 'pending').length;
     a.textContent = n ? `회원 ${n}` : '회원';
     a.setAttribute('aria-label', n ? `회원 관리 — 승인 기다리는 신청 ${n}개` : '회원 관리');
+    adminPending = n; // S-ADMIN: '관리자' 메뉴 배지도 같은 수로
+    for (const id of ['nav-admin', 'bnav-admin']) {
+      const m = document.getElementById(id);
+      if (!m) continue;
+      m.querySelector('.nbadge')?.remove();
+      m.insertAdjacentHTML('beforeend', adminBadge());
+      m.setAttribute('aria-label', adminLabel());
+    }
   } catch (e) {
     console.warn(e);
   }
